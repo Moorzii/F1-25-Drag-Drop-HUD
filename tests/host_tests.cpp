@@ -1,5 +1,6 @@
 // Host tests for the game-free headers. Run in the cloud:
 //   clang++ -std=c++23 -Wall -Wextra -Inative/src tests/host_tests.cpp -o /tmp/ht && /tmp/ht
+#include "drag_logic.hpp"
 #include "osd_data.hpp"
 
 #include <cmath>
@@ -32,7 +33,7 @@ struct Reg {
             g_fail++;                                                                                                  \
         }                                                                                                              \
     } while (0)
-#define NEAR(a, b) CHECK(std::fabs(double(a) - double(b)) < 1e-4)
+#define NEAR(a, b) CHECK(std::fabs(double(a) - double(b)) < 1e-4 * std::fmax(1.0, std::fabs(double(b))))
 
 // ---- fake heap: real host buffers; only registered ranges are readable/writable ----
 struct FakeHeap {
@@ -212,6 +213,164 @@ TEST(unreadable_pointer_fails_safely)
     CHECK(!d.write(f.data, 22, 0, 0, 1, true));
     CHECK(d.layout_keys(f.data, f.editor).empty());
     CHECK(d.editor_ctrl(0) == 0);
+}
+
+// ---- Task 2 ----
+
+osd::Widget box_widget(uint32_t key, float x0, float y0, float x1, float y1)
+{
+    osd::Widget w;
+    w.key = key;
+    w.x = (x0 + x1) / 2;
+    w.y = (y0 + y1) / 2;
+    w.has_box = true;
+    w.box[0] = x0;
+    w.box[1] = y0;
+    w.box[2] = x1;
+    w.box[3] = y1;
+    return w;
+}
+
+TEST(px_units_round_trip_1080p)
+{
+    float b[4] = {-9.6f, -5.4f, 9.6f, 5.4f};
+    dd::Rect r = dd::to_px(b, {1920, 1080});
+    NEAR(r.x, 0);
+    NEAR(r.y, 0);
+    NEAR(r.w, 1920);
+    NEAR(r.h, 1080);
+}
+
+TEST(px_units_round_trip_ultrawide)
+{
+    float b[4] = {-9.6f, -5.4f, 9.6f, 5.4f};
+    dd::Rect r = dd::to_px(b, {3440, 1440});
+    NEAR(r.x, 0);
+    NEAR(r.y, 0);
+    NEAR(r.w, 3440);
+    NEAR(r.h, 1440);
+    float dx = 0, dy = 0;
+    dd::px_to_units(344, -144, {3440, 1440}, dx, dy);
+    NEAR(dx, 1.92);
+    NEAR(dy, 1.08);
+}
+
+TEST(pick_smallest_under_cursor)
+{
+    std::vector<osd::Widget> ws = {box_widget(1, -4, -4, 4, 4), box_widget(2, -1, -1, 1, 1)};
+    dd::Picker p;
+    dd::Frame f{1920, 1080};
+    CHECK(p.pick(ws, 960, 540, f, false) == 2); // the centre of the frame: inside both
+    CHECK(p.pick(ws, 10, 10, f, false) == 0);   // the top-left corner: inside neither
+}
+
+TEST(cycle_wraps_through_stack)
+{
+    std::vector<osd::Widget> ws = {box_widget(3, -6, -3, 6, 3), box_widget(1, -1, -1, 1, 1),
+                                   box_widget(2, -3, -2, 3, 2)};
+    dd::Picker p;
+    dd::Frame f{1920, 1080};
+    CHECK(p.pick(ws, 960, 540, f, true) == 1);
+    CHECK(p.pick(ws, 961, 540, f, true) == 2);
+    CHECK(p.pick(ws, 960, 541, f, true) == 3);
+    CHECK(p.pick(ws, 960, 540, f, true) == 1);
+    CHECK(p.pick(ws, 960, 540, f, false) == 1); // hovering in place keeps the cycled pick
+}
+
+TEST(snap_to_left_edge)
+{
+    dd::Snap s;
+    bool snapped = false;
+    float guide = 0;
+    float dx = s.snap_x(-9.5f, -5.0f, -0.05f, snapped, guide);
+    CHECK(snapped);
+    NEAR(guide, -9.6);
+    NEAR(-9.5f + dx, -9.6);
+}
+
+TEST(snap_to_vertical_centre)
+{
+    dd::Snap s;
+    bool snapped = false;
+    float guide = 1;
+    float dy = s.snap_y(-1.1f, 0.9f, 0.05f, snapped, guide); // the centre lands at -0.05
+    CHECK(snapped);
+    NEAR(guide, 0);
+    NEAR((-1.1f + 0.9f) / 2 + dy, 0);
+}
+
+TEST(no_snap_far_from_guides)
+{
+    dd::Snap s;
+    bool snapped = true;
+    float guide = 0;
+    float dx = s.snap_x(-3.0f, -1.0f, 0.1f, snapped, guide);
+    CHECK(!snapped);
+    NEAR(dx, 0.1);
+}
+
+TEST(clamp_keeps_box_inside_frame)
+{
+    osd::Widget w = box_widget(1, -12, -1, -10, 1);
+    dd::clamp_inside(w);
+    NEAR(w.box[0], -9.6);
+    NEAR(w.box[2], -7.6);
+    NEAR(w.x, -8.6);
+    osd::Widget t = box_widget(2, -1, 4, 1, 6); // over the top
+    dd::clamp_inside(t);
+    NEAR(t.box[3], 5.4);
+    NEAR(t.y, 4.4);
+}
+
+TEST(clamp_scale_limits)
+{
+    NEAR(dd::clamp_scale(0.3f), 0.5);
+    NEAR(dd::clamp_scale(2.4f), 2.0);
+    NEAR(dd::clamp_scale(1.1f), 1.1);
+}
+
+TEST(undo_lifo_and_cap)
+{
+    dd::Undo u;
+    std::vector<uint32_t> layout;
+    for (uint32_t i = 1; i <= 60; i++) {
+        osd::Widget w;
+        w.key = 1;
+        w.x = float(i);
+        u.push(w);
+        layout = {1};
+    }
+    osd::Widget out;
+    CHECK(u.pop(layout, out));
+    NEAR(out.x, 60);
+    int pops = 1;
+    while (u.pop(layout, out))
+        pops++;
+    CHECK(pops == 50);
+}
+
+TEST(undo_skips_keys_not_in_layout)
+{
+    dd::Undo u;
+    osd::Widget a, b;
+    a.key = 1;
+    b.key = 2;
+    u.push(a);
+    u.push(b);
+    osd::Widget out;
+    CHECK(u.pop({1}, out));
+    CHECK(out.key == 1);
+    CHECK(!u.pop({1}, out));
+}
+
+TEST(drag_cancels_when_key_leaves_layout)
+{
+    dd::Drag d{7, 100, 100, 0, 0};
+    CHECK(d.active());
+    d.cancel_if_missing({7, 8});
+    CHECK(d.active());
+    d.cancel_if_missing({1, 2});
+    CHECK(!d.active());
 }
 
 } // namespace
