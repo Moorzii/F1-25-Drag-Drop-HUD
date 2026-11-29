@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "moorzii.hud-drag",
+  "name": "HUD Drag (probe)",
+  "version": "0.0.1",
+  "author": "Moorzii",
+  "description": "Test build: mouse tools for the OSD customisation screen. Not for release.",
+  "license": "MIT",
+  "category": "utility",
+  "kind": ["native"],
+  "compat": { "game": "f1_25", "launcher": ">=1.10.73", "platforms": ["steam"] },
+  "requires": [{ "id": "swofty.core", "version": ">=0.2.13" }],
+  "experimental_features": ["overlay"],
+  "operations": { "native": [{ "dll": "native/hud_drag.dll", "early": false }] }
+}
