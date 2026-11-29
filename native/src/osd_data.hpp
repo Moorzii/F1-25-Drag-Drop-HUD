@@ -5,6 +5,7 @@
 //
 // Layout from Swofty's core (native/src/core/hud/slots_logic.hpp) and our own read of
 // Game_HudCustomisation_ApplyData (binding agree, SwoftyLauncher PR #1680).
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -90,6 +91,8 @@ template <class Mem> struct Data {
     std::vector<uint32_t> layout_keys(uintptr_t data, uintptr_t ctrl) const
     {
         std::vector<uint32_t> out;
+        if (!ctrl)
+            return out;
         int32_t li = layout_index(ctrl);
         uintptr_t list = ptr(data + kLayouts), end = ptr(data + kLayoutsEnd);
         if (li < 0 || !list || end <= list || size_t(li) >= (end - list) / 8)
@@ -97,13 +100,14 @@ template <class Mem> struct Data {
         uintptr_t l = ptr(list + size_t(li) * 8);
         if (!l)
             return out;
+        // As ApplyData: the filter's keys when the layout has a filter list and the index is inside it, else the
+        // layout's own key list.
         uintptr_t fb = ptr(l + kLFilters), fe = ptr(l + kLFiltersEnd);
-        if (fb) {
-            int32_t fi = filter_index(ctrl);
-            if (fi < 0 || fe <= fb || (fe - fb) / kFilter > kMaxFilters || size_t(fi) >= (fe - fb) / kFilter)
-                return out;
+        int32_t fi = filter_index(ctrl);
+        if (fb && fe > fb && (fe - fb) % kFilter == 0 && (fe - fb) / kFilter <= kMaxFilters && fi >= 0 &&
+            size_t(fi) < (fe - fb) / kFilter) {
             uintptr_t kb = ptr(fb + size_t(fi) * kFilter + kFKeys), ke = ptr(fb + size_t(fi) * kFilter + kFKeysEnd);
-            if (!kb || ke <= kb || (ke - kb) / 4 > kMaxKeys)
+            if (!kb || ke < kb || (ke - kb) % 4 || (ke - kb) / 4 > kMaxKeys)
                 return out;
             for (uintptr_t k = kb; k < ke; k += 4) {
                 uint32_t v = 0;
@@ -115,7 +119,7 @@ template <class Mem> struct Data {
         }
         uint32_t count = 0;
         uintptr_t keys = ptr(l + kLKeys);
-        if (!get(l + kLCount, count) || count > kMaxKeys)
+        if (!get(l + kLCount, count) || count > kMaxKeys || (count && !keys))
             return out;
         for (uint32_t i = 0; i < count; i++) {
             uint32_t v = 0;
@@ -156,16 +160,37 @@ template <class Mem> struct Data {
         return true;
     }
 
+    // Writes nothing unless the whole entry is writable and what is there looks like a placement (finite
+    // position inside a generous bound, scale in 0..4): a map that isn't laid out as we think stays untouched.
     bool write(uintptr_t data, uint32_t key, float x, float y, float scale, bool on) const
     {
         uintptr_t at = entry_at(data, key);
+        if (!at || !m.writable(at, kEntry))
+            return false;
+        float ox = 0, oy = 0, os = 0;
+        if (!get(at + kEX, ox) || !get(at + kEY, oy) || !get(at + kEScale, os) || !std::isfinite(ox) ||
+            !std::isfinite(oy) || std::fabs(ox) > 100 || std::fabs(oy) > 100 || !(os > 0 && os <= 4))
+            return false;
         uint8_t b = on ? 1 : 0;
-        return at && put(at + kEX, x) && put(at + kEY, y) && put(at + kEScale, scale) && put(at + kEOn, b);
+        return put(at + kEX, x) && put(at + kEY, y) && put(at + kEScale, scale) && put(at + kEOn, b);
+    }
+
+    // write() for a widget of the current layout only: a move queued before the player switched layout or
+    // filter must not land on a widget that is no longer on screen.
+    bool write_in(uintptr_t data, const std::vector<uint32_t> &layout, uint32_t key, float x, float y, float scale,
+                  bool on) const
+    {
+        for (uint32_t k : layout)
+            if (k == key)
+                return write(data, key, x, y, scale, on);
+        return false;
     }
 
     void read_box(uintptr_t ctrl, Widget &w) const
     {
         w.has_box = false;
+        if (!ctrl)
+            return;
         uintptr_t entries = ptr(ctrl + kCBoxes), info = ptr(ctrl + kCBoxesInfo);
         if (!entries || info <= entries || (info - entries) % 8 || (info - entries) / 8 > kMaxEntries)
             return;

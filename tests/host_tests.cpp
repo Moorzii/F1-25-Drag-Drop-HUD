@@ -43,8 +43,11 @@ struct FakeHeap {
         blocks.push_back(std::make_unique<std::vector<uint8_t>>(n, 0));
         return reinterpret_cast<uintptr_t>(blocks.back()->data());
     }
+    mutable int low_reads = 0; // reads near address 0: a null base pointer was followed
     bool readable(uintptr_t a, size_t n) const
     {
+        if (a < 0x10000)
+            low_reads++;
         for (auto &b : blocks) {
             uintptr_t lo = reinterpret_cast<uintptr_t>(b->data());
             if (a >= lo && a + n <= lo + b->size())
@@ -371,6 +374,67 @@ TEST(drag_cancels_when_key_leaves_layout)
     CHECK(d.active());
     d.cancel_if_missing({1, 2});
     CHECK(!d.active());
+}
+
+// ---- final review fixes ----
+
+TEST(write_refuses_key_not_in_layout)
+{
+    Fixture f;
+    osd::Data<FakeHeap> d{f.h};
+    CHECK(!d.write_in(f.data, {11, 22}, 33, 5, 5, 1, true)); // 33 is in the map but not in this layout
+    osd::Widget w;
+    CHECK(d.read(f.data, f.editor, 33, w));
+    NEAR(w.x, 2);
+    CHECK(d.write_in(f.data, {11, 22}, 22, 5, 5, 1, true));
+}
+
+TEST(null_ctrl_reads_nothing_near_zero)
+{
+    Fixture f;
+    osd::Data<FakeHeap> d{f.h};
+    CHECK(d.layout_keys(f.data, 0).empty());
+    osd::Widget w;
+    CHECK(d.read(f.data, 0, 22, w));
+    CHECK(!w.has_box);
+    CHECK(f.h.low_reads == 0);
+}
+
+TEST(filter_out_of_range_uses_layout_keys)
+{
+    Fixture f; // as ApplyData: a filter index past the list falls back to the layout's own key list
+    uintptr_t list = 0;
+    std::memcpy(&list, reinterpret_cast<void *>(f.data + 0x2e0), 8);
+    uintptr_t l1 = 0;
+    std::memcpy(&l1, reinterpret_cast<void *>(list + 8), 8);
+    uintptr_t k = f.h.alloc(4);
+    f.h.put<uint32_t>(k, 22);
+    f.h.put<uint32_t>(l1 + 0x10, 1);
+    f.h.put(l1 + 0x18, k);
+    f.h.put<int32_t>(f.editor + 0x90, 5);
+    osd::Data<FakeHeap> d{f.h};
+    CHECK((d.layout_keys(f.data, f.editor) == std::vector<uint32_t>{22}));
+    uintptr_t fb = 0;
+    std::memcpy(&fb, reinterpret_cast<void *>(l1 + 0x28), 8);
+    f.h.put(l1 + 0x30, fb); // an emptied filter list (begin == end)
+    f.h.put<int32_t>(f.editor + 0x90, 0);
+    CHECK((d.layout_keys(f.data, f.editor) == std::vector<uint32_t>{22}));
+}
+
+TEST(write_refuses_insane_entry)
+{
+    Fixture f; // a map that isn't laid out as we think: write nothing at all
+    osd::Data<FakeHeap> d{f.h};
+    uintptr_t entries = 0;
+    std::memcpy(&entries, reinterpret_cast<void *>(f.data + 0x658), 8);
+    f.h.put(entries + 0x24 + 0x18, 1e9f); // key 22's scale
+    CHECK(!d.write(f.data, 22, 7, 7, 1, true));
+    float x = 0;
+    std::memcpy(&x, reinterpret_cast<void *>(entries + 0x24 + 0x8), 4);
+    NEAR(x, 1.5);
+    f.h.put(entries + 0x24 + 0x18, 1.0f);
+    f.h.put(entries + 0x24 + 0x8, std::nanf(""));
+    CHECK(!d.write(f.data, 22, 7, 7, 1, true));
 }
 
 } // namespace
