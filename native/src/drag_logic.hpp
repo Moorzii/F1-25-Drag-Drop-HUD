@@ -19,6 +19,8 @@ inline constexpr float kHalfW = kUnitsW / 2, kHalfH = kUnitsH / 2;
 inline constexpr float kScaleMin = 0.5f, kScaleMax = 2.0f;
 inline constexpr float kCycleRadiusPx = 3.0f;
 inline constexpr size_t kUndoSteps = 50;
+inline constexpr float kMaxPickArea = 0.5f; // of the frame
+inline constexpr float kOnscreenTol = 0.02f;  // HUD units
 
 struct Frame {
     float w = 0, h = 0;
@@ -57,6 +59,8 @@ struct Picker {
             if (!w.has_box)
                 continue;
             Rect r = to_px(w.box, f);
+            if (r.w * r.h > kMaxPickArea * f.w * f.h)
+                continue; // a full-screen element (e.g. an overlay's canvas) would swallow every click
             if (inside(r, mx, my))
                 hits.push_back({r.w * r.h, w.key});
         }
@@ -261,8 +265,8 @@ struct CancelSet {
 };
 
 // Whether to hold input focus this frame. Focus is the only way to get the wheel, but it also keeps Enter/Esc from
-// the game. With an edit open we hold it only while the mouse is moving or the wheel is turning over a widget, and
-// give it back once the mouse rests (moved_ms since the last mouse move, wheel_ms since the last wheel notch).
+// the game. We hold it only while the mouse is moving or the wheel is turning over a widget, and give it back once
+// the mouse rests (moved_ms since the last mouse move, wheel_ms since the last wheel notch).
 inline constexpr int kFocusMoveMs = 500, kFocusWheelMs = 600;
 inline bool want_focus(bool hover, bool dragging, bool edit_open, bool holdoff, int moved_ms, int wheel_ms)
 {
@@ -270,9 +274,32 @@ inline bool want_focus(bool hover, bool dragging, bool edit_open, bool holdoff, 
         return true;
     if (!hover)
         return false;
+    bool wheel = wheel_ms < kFocusWheelMs, moving = moved_ms < kFocusMoveMs;
     if (edit_open)
-        return moved_ms < kFocusMoveMs || wheel_ms < kFocusWheelMs;
-    return !holdoff;
+        return moving || wheel;
+    return wheel || (moving && !holdoff); // a resting mouse never keeps Esc from the game
+}
+
+// The shift that brings a box back inside the frame (the game refuses to save a layout with an element off-screen).
+// Returns false when it is already inside, give or take kOnscreenTol.
+inline bool onscreen_shift(const float box[4], float &sx, float &sy)
+{
+    auto shift = [](float lo, float hi, float half) {
+        if (hi - lo >= 2 * half)
+            return -half - lo;
+        if (lo < -half - kOnscreenTol)
+            return -half - lo;
+        if (hi > half + kOnscreenTol)
+            return half - hi;
+        return 0.0f;
+    };
+    sx = shift(box[0], box[2], kHalfW);
+    sy = shift(box[1], box[3], kHalfH);
+    if (std::fabs(sx) <= kOnscreenTol)
+        sx = 0;
+    if (std::fabs(sy) <= kOnscreenTol)
+        sy = 0;
+    return sx != 0 || sy != 0;
 }
 
 } // namespace dd

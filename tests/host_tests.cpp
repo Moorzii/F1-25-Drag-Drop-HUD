@@ -501,9 +501,12 @@ TEST(cancel_set_adds_each_widget_once)
 
 TEST(focus_during_edit_follows_mouse_motion_so_wheel_works_after_a_drag)
 {
-    // No edit: hover takes focus (unless just after a drag), dragging always does.
-    CHECK(dd::want_focus(true, false, false, false, 9999, 9999));
+    // No edit: same rule, so a resting mouse never keeps Esc from the game (the leave prompt must always open);
+    // just after a drag (holdoff) only the wheel takes it.
+    CHECK(dd::want_focus(true, false, false, false, 100, 9999));
+    CHECK(!dd::want_focus(true, false, false, false, 9999, 9999));
     CHECK(!dd::want_focus(true, false, false, true, 0, 9999));
+    CHECK(dd::want_focus(true, false, false, true, 0, 100));
     CHECK(dd::want_focus(false, true, true, false, 9999, 9999));
     CHECK(!dd::want_focus(false, false, true, false, 0, 0));
     // Edit open, cursor on a widget: focus while the mouse is moving or the wheel is turning, so the wheel arrives
@@ -511,6 +514,40 @@ TEST(focus_during_edit_follows_mouse_motion_so_wheel_works_after_a_drag)
     CHECK(dd::want_focus(true, false, true, true, 100, 9999));
     CHECK(dd::want_focus(true, false, true, false, 9999, 300));
     CHECK(!dd::want_focus(true, false, true, false, 700, 9999));
+}
+
+TEST(onscreen_shift_brings_box_back_inside)
+{
+    float sx = 0, sy = 0;
+    float in_box[4] = {-2, -1, 2, 1};
+    CHECK(!dd::onscreen_shift(in_box, sx, sy));
+    float left[4] = {-12, -1, -9, 1}; // 2.4 past the left edge
+    CHECK(dd::onscreen_shift(left, sx, sy));
+    NEAR(sx, 2.4f);
+    NEAR(sy, 0);
+    float low[4] = {0, -6, 2, -5}; // 0.6 below the bottom
+    CHECK(dd::onscreen_shift(low, sx, sy));
+    NEAR(sx, 0);
+    NEAR(sy, 0.6f);
+    float edge[4] = {-9.61f, 0, -8, 1}; // within the tolerance: leave it
+    CHECK(!dd::onscreen_shift(edge, sx, sy));
+}
+
+TEST(picker_skips_boxes_covering_most_of_the_screen)
+{
+    std::vector<osd::Widget> ws(2);
+    ws[0].key = 1;
+    ws[0].has_box = true;
+    float full[4] = {-9.6f, -5.4f, 9.6f, 5.4f};
+    std::copy(full, full + 4, ws[0].box);
+    ws[1].key = 2;
+    ws[1].has_box = true;
+    float small[4] = {-1, -1, 1, 1};
+    std::copy(small, small + 4, ws[1].box);
+    dd::Picker p;
+    dd::Frame f{1920, 1080};
+    CHECK(p.pick(ws, 100, 100, f, false) == 0); // only the full-screen box is there: nothing to grab
+    CHECK(p.pick(ws, 960, 540, f, false) == 2);
 }
 
 } // namespace

@@ -45,7 +45,7 @@ namespace hs = swofty::hud_slot;
 using clk = std::chrono::steady_clock;
 
 #ifdef DD_TEST_BUILD
-constexpr const char *kTag = "[drag-drop-hud] hp2";
+constexpr const char *kTag = "[drag-drop-hud] hp3";
 #else
 constexpr const char *kTag = "[drag-drop-hud]";
 #endif
@@ -564,6 +564,44 @@ void reapply_race(uintptr_t d)
 
 bool g_was_open = false;
 
+// Off-screen guard: the game won't save a layout with an element off-screen, and addon elements don't always move
+// 1:1 with the position we write. Once a touched widget has been left alone and its box has settled, a box past the
+// frame edge is moved back inside.
+struct Settle {
+    float box[4] = {};
+    int same = 0;
+    int fixes = 0;
+};
+std::unordered_map<uint32_t, clk::time_point> g_last_act;
+std::unordered_map<uint32_t, Settle> g_settle;
+
+void keep_onscreen(uintptr_t d, uintptr_t c, const Elem &e)
+{
+    if (!g_our_edit || g_edit_snap.wants(e.key) || !e.has_box)
+        return;
+    auto la = g_last_act.find(e.key);
+    if (la != g_last_act.end() && clk::now() - la->second < std::chrono::milliseconds(300))
+        return;
+    Settle &st = g_settle[e.key];
+    if (std::memcmp(st.box, e.box, sizeof st.box) != 0) {
+        std::memcpy(st.box, e.box, sizeof st.box);
+        st.same = 0;
+        return;
+    }
+    float sx = 0, sy = 0;
+    if (++st.same < 3 || st.fixes >= 6 || !dd::onscreen_shift(e.box, sx, sy))
+        return;
+    uintptr_t at = entry_at(d, e.key);
+    float x = e.x + sx, y = e.y + sy;
+    if (!at || !wr(at + kEX, x) || !wr(at + kEY, y))
+        return;
+    apply_linked(d, e.key, sx, sy, 0, e.on);
+    g_apply(reinterpret_cast<void *>(c), 0xffffffffu);
+    st.fixes++;
+    st.same = 0;
+    swofty::log("%s widget %u was off-screen: moved back by %.2f, %.2f", kTag, e.key, sx, sy);
+}
+
 void frame(double, void *)
 {
     bool open = hs::editor_open();
@@ -575,6 +613,8 @@ void frame(double, void *)
         g_edit_key = 0;
         g_edit_snap.clear();
         g_learn.stop();
+        g_settle.clear();
+        g_last_act.clear();
         if (!open && d)
             reapply_race(d);
         {
@@ -606,6 +646,7 @@ void frame(double, void *)
             continue;
         }
         apply_action(d, c, keys, a);
+        g_last_act[a.key] = clk::now();
     }
     uint8_t ed = 0;
     if (g_our_edit && rd(c + kCEditing, ed) && !ed) { // the player confirmed or cancelled in the game
@@ -614,6 +655,7 @@ void frame(double, void *)
         g_edit_key = 0;
         g_edit_snap.clear();
         g_learn.stop();
+        g_settle.clear();
     }
     learn_step(d, c);
 
@@ -624,6 +666,7 @@ void frame(double, void *)
         if (!at || !read_elem(at, e))
             continue;
         read_box(c, e);
+        keep_onscreen(d, c, e);
         snap.push_back(e);
     }
     std::lock_guard<std::mutex> lk(g_mu);
@@ -818,7 +861,8 @@ void paint(SwoftyPaint *p, void *)
             if (w.key == hover) {
                 g_drag = {hover, in.x, in.y, w.x, w.y, {w.box[0], w.box[1], w.box[2], w.box[3]}, w.has_box};
                 g_undo.push(w);
-                swofty::log("%s drag start %u at %.2f, %.2f", kTag, hover, w.x, w.y);
+                swofty::log("%s drag start %u at %.2f, %.2f (box %.2f %.2f %.2f %.2f)", kTag, hover, w.x, w.y,
+                            w.box[0], w.box[1], w.box[2], w.box[3]);
             }
     }
     if (in.clicked(ov::mouse::right) && hover && !g_drag.key && g_focus) {
@@ -893,7 +937,7 @@ void paint(SwoftyPaint *p, void *)
         ov::line(p, 0, gy, fb_w, gy, 1 * u, kGuide);
     }
 #ifdef DD_TEST_BUILD
-    ov::text(p, 24 * u, 24 * u, 18 * u, 0xffffffc0u, "Drag & Drop HUD hp2 (test build)");
+    ov::text(p, 24 * u, 24 * u, 18 * u, 0xffffffc0u, "Drag & Drop HUD hp3 (test build)");
 #endif
     if (!g_focus && in.x > 0 && in.y > 0) // the core draws its own cursor while we hold focus
         draw_cursor(p, in.x, in.y, u);
