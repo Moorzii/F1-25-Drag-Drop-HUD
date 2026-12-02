@@ -550,6 +550,37 @@ TEST(picker_skips_boxes_covering_most_of_the_screen)
     CHECK(p.pick(ws, 960, 540, f, false) == 2);
 }
 
+TEST(element_key_matches_swofty)
+{
+    CHECK(dd::element_key("qualifying", "minimap") == 1516591561u);
+}
+
+TEST(layouts_pair_up_by_hash_without_names)
+{
+    const char *names[] = {"minimap", "dial_f1", "leaderboard", "mirror", "x", "a_much_longer_widget_name_here"};
+    std::vector<uint32_t> race, quali;
+    for (const char *n : names) {
+        race.push_back(dd::element_key("race", n));
+        quali.push_back(dd::element_key("qualifying", n));
+    }
+    race.push_back(dd::element_key("race", "race_only_widget"));
+    std::reverse(quali.begin(), quali.end()); // order must not matter
+    auto pairs = dd::pair_layouts(race, dd::djb2("race"), quali, dd::djb2("qualifying"));
+    CHECK(pairs.size() == 6);
+    for (auto [s, t] : pairs)
+        for (const char *n : names)
+            if (s == dd::element_key("race", n))
+                CHECK(t == dd::element_key("qualifying", n));
+}
+
+TEST(layout_prefix_found_from_known_widgets)
+{
+    std::vector<uint32_t> keys = {dd::element_key("time_trial", "minimap"), 12345};
+    CHECK(dd::layout_prefix(keys) == 3);
+    std::vector<uint32_t> none = {1, 2, 3};
+    CHECK(dd::layout_prefix(none) == -1);
+}
+
 } // namespace
 
 int main()

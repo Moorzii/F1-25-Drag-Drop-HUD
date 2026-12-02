@@ -45,7 +45,7 @@ namespace hs = swofty::hud_slot;
 using clk = std::chrono::steady_clock;
 
 #ifdef DD_TEST_BUILD
-constexpr const char *kTag = "[drag-drop-hud] hp3";
+constexpr const char *kTag = "[drag-drop-hud] hp4";
 #else
 constexpr const char *kTag = "[drag-drop-hud]";
 #endif
@@ -70,7 +70,7 @@ constexpr uintptr_t kBMin = 0x10, kBMax = 0x20, kBValid = 0x34;
 constexpr size_t kMaxCount = 4096;
 
 constexpr uint32_t kStartedEditing = 0x55fb17a8; // started_editing_element
-constexpr uint32_t kVkEsc = VK_ESCAPE, kVkZ = 'Z';
+constexpr uint32_t kVkEsc = VK_ESCAPE, kVkZ = 'Z', kVkC = 'C';
 constexpr float kWheelStep = 0.05f;   // scale per wheel notch
 constexpr int kWheelBurstMs = 800;    // wheel notches closer than this are one undo step
 constexpr float kNearPx = 200;        // other widgets within this distance of the cursor get a faint outline
@@ -142,7 +142,7 @@ bool g_snap_editor = false;
 
 // Paint -> flow thread: queued changes.
 struct Action {
-    enum Kind { move, scale, toggle, restore, cancel } kind = move;
+    enum Kind { move, scale, toggle, restore, cancel, copy_all } kind = move;
     uint32_t key = 0;
     float x = 0, y = 0;   // move / restore: the new position
     float dscale = 0;     // scale
@@ -151,7 +151,9 @@ struct Action {
 };
 std::mutex g_act_mu;
 std::vector<Action> g_actions;
-std::atomic<bool> g_edit_pending{false}; // the game's edit was started by us and is still open (paint reads it)
+std::atomic<bool> g_edit_pending{false};
+std::atomic<int> g_copy_result{0};  // flow -> paint: sessions the last copy went to (-1: refused), shown as a banner
+std::atomic<int> g_copy_serial{0}; // the game's edit was started by us and is still open (paint reads it)
 
 void queue(const Action &a)
 {
@@ -225,6 +227,42 @@ std::vector<uint32_t> layout_keys(uintptr_t d, uintptr_t c)
         if (rd(keys + i * 4, v))
             out.push_back(v);
     }
+    return out;
+}
+
+// Every key of one layout: its own list plus every filter's list.
+std::vector<uint32_t> layout_all_keys(uintptr_t l)
+{
+    std::vector<uint32_t> out;
+    uint32_t count = 0;
+    uintptr_t keys = ptr(l + kLKeys);
+    if (keys && rd(l + kLCount, count) && count <= kMaxCount)
+        for (uint32_t i = 0; i < count; i++) {
+            uint32_t v = 0;
+            if (rd(keys + i * 4, v))
+                out.push_back(v);
+        }
+    uintptr_t fb = ptr(l + kLFilters), fe = ptr(l + kLFiltersEnd);
+    if (fb && fe > fb && (fe - fb) / kFilter <= 64)
+        for (uintptr_t f = fb; f < fe; f += kFilter) {
+            uintptr_t kb = ptr(f + kFKeys), ke = ptr(f + kFKeysEnd);
+            for (uintptr_t k = kb; kb && k < ke && out.size() < kMaxCount; k += 4) {
+                uint32_t v = 0;
+                if (rd(k, v) && std::find(out.begin(), out.end(), v) == out.end())
+                    out.push_back(v);
+            }
+        }
+    return out;
+}
+
+std::vector<uintptr_t> all_layouts(uintptr_t d)
+{
+    std::vector<uintptr_t> out;
+    uintptr_t list = ptr(d + kLayouts), end = ptr(d + kLayoutsEnd);
+    if (!list || end <= list || (end - list) / 8 > 32)
+        return out;
+    for (uintptr_t at = list; at < end; at += 8)
+        out.push_back(ptr(at));
     return out;
 }
 
@@ -506,6 +544,7 @@ void apply_action(uintptr_t d, uintptr_t c, const std::vector<uint32_t> &keys, c
             g_learn.stop();
         break;
     case Action::cancel:
+    case Action::copy_all:
         return;
     }
     uint8_t on = after.on ? 1 : 0;
@@ -516,6 +555,69 @@ void apply_action(uintptr_t d, uintptr_t c, const std::vector<uint32_t> &keys, c
     apply_linked(d, a.key, after.x - before.x, after.y - before.y, after.scale - before.scale, after.on);
     start_game_edit(d, c, a.key);
     g_apply(reinterpret_cast<void *>(c), 0xffffffffu);
+}
+
+// Copies the current layout (positions, sizes, shown/hidden) to every other session's layout, pairing widgets by
+// their key hash. Goes into our open edit, so Enter keeps it (and the save prompt writes it) and Esc puts it back.
+void copy_to_all(uintptr_t d, uintptr_t c, const std::vector<uint32_t> &keys, uint32_t focus_key)
+{
+    uint8_t editing = 0;
+    if (rd(c + kCEditing, editing) && editing && !g_our_edit) {
+        g_copy_result = -1;
+        g_copy_serial++;
+        swofty::log("%s copy refused: the game's own edit is open", kTag);
+        return;
+    }
+    int32_t cur = -1;
+    std::vector<uintptr_t> ls = all_layouts(d);
+    if (!rd(c + kCLayout, cur) || cur < 0 || size_t(cur) >= ls.size() || !ls[cur])
+        return;
+    int src = dd::layout_prefix(layout_all_keys(ls[cur]));
+    if (src < 0 || keys.empty()) {
+        g_copy_result = -1;
+        g_copy_serial++;
+        swofty::log("%s copy: couldn't tell which session this layout is", kTag);
+        return;
+    }
+    if (!g_our_edit)
+        g_edit_snap.clear();
+    int sessions = 0;
+    for (size_t li = 0; li < ls.size(); li++) {
+        if (int32_t(li) == cur || !ls[li])
+            continue;
+        std::vector<uint32_t> lk = layout_all_keys(ls[li]);
+        int dst = dd::layout_prefix(lk);
+        if (dst < 0 || dst == src)
+            continue;
+        auto pairs = dd::pair_layouts(keys, dd::djb2(dd::kSessions[src]), lk, dd::djb2(dd::kSessions[dst]));
+        int n = 0;
+        for (auto [sk, tk] : pairs) {
+            uintptr_t sa = entry_at(d, sk), ta = entry_at(d, tk);
+            Elem es, et;
+            if (!sa || !ta || !read_elem(sa, es) || !read_elem(ta, et))
+                continue;
+            if (g_edit_snap.wants(tk))
+                snapshot_for_cancel(d, tk);
+            uint8_t on = es.on ? 1 : 0;
+            if (!wr(ta + kEX, es.x) || !wr(ta + kEY, es.y) || !wr(ta + kEScale, es.scale) || !wr(ta + kEOn, on))
+                continue;
+            apply_linked(d, tk, es.x - et.x, es.y - et.y, es.scale - et.scale, es.on);
+            n++;
+        }
+        swofty::log("%s copy: %s -> %s, %d of %zu widget(s) (%zu paired)", kTag, dd::kSessions[src], dd::kSessions[dst],
+                    n, keys.size(), pairs.size());
+        if (n)
+            sessions++;
+    }
+    if (sessions) {
+        uint32_t k = focus_key && std::find(keys.begin(), keys.end(), focus_key) != keys.end() ? focus_key : keys.front();
+        if (g_edit_snap.wants(k))
+            snapshot_for_cancel(d, k);
+        start_game_edit(d, c, k);
+        g_apply(reinterpret_cast<void *>(c), 0xffffffffu);
+    }
+    g_copy_result = sessions;
+    g_copy_serial++;
 }
 
 // A widget's first resize: once its box has settled, learn its anchor and put the centre back in one step.
@@ -632,6 +734,24 @@ void frame(double, void *)
         return;
     std::vector<uint32_t> keys = layout_keys(d, c);
     build_index(d, c);
+#ifdef DD_TEST_BUILD
+    static uintptr_t dumped = 0;
+    if (dumped != c) {
+        dumped = c;
+        std::vector<uintptr_t> ls = all_layouts(d);
+        int32_t cur = -1;
+        rd(c + kCLayout, cur);
+        for (size_t i = 0; i < ls.size(); i++) {
+            std::vector<uint32_t> lk = layout_all_keys(ls[i]);
+            int pf = dd::layout_prefix(lk);
+            size_t mapped = 0;
+            for (uint32_t k : lk)
+                mapped += entry_at(d, k) != 0;
+            swofty::log("%s layout %zu%s: %s, %zu key(s), %zu in the map", kTag, i, int32_t(i) == cur ? " (current)" : "",
+                        pf >= 0 ? dd::kSessions[pf] : "unknown", lk.size(), mapped);
+        }
+    }
+#endif
 
     std::vector<Action> acts;
     {
@@ -639,6 +759,10 @@ void frame(double, void *)
         acts.swap(g_actions);
     }
     for (const Action &a : acts) {
+        if (a.kind == Action::copy_all) {
+            copy_to_all(d, c, keys, a.key);
+            continue;
+        }
         if (a.kind == Action::cancel) {
             g_learn.stop();
             if (!g_edit_snap.items.empty())
@@ -873,6 +997,10 @@ void paint(SwoftyPaint *p, void *)
             }
         queue({Action::toggle, hover});
     }
+    if (in.key_pressed(kVkC) && in.key_down(VK_CONTROL) && !g_drag.key) {
+        queue({Action::copy_all, hover});
+        g_undo.clear(); // Esc is the way back from a copy
+    }
     if (in.key_pressed(kVkZ) && in.key_down(VK_CONTROL) && !g_drag.key) {
         std::vector<uint32_t> keys;
         for (const osd::Widget &w : ws)
@@ -936,8 +1064,34 @@ void paint(SwoftyPaint *p, void *)
         float gy = (dd::kHalfH - guide_y) * fb_h / dd::kUnitsH;
         ov::line(p, 0, gy, fb_w, gy, 1 * u, kGuide);
     }
+    // Banner after a copy: what happened and how to keep it.
+    static int seen = 0;
+    static clk::time_point banner_until;
+    static int banner_n = 0;
+    if (int sn = g_copy_serial.load(); sn != seen) {
+        seen = sn;
+        banner_n = g_copy_result.load();
+        banner_until = now + std::chrono::milliseconds(4000);
+    }
+    if (now < banner_until) {
+        char msg[128];
+        if (banner_n > 0)
+            std::snprintf(msg, sizeof msg, "Layout copied to %d other session%s. Enter keeps it, Esc undoes it.", banner_n,
+                          banner_n == 1 ? "" : "s");
+        else
+            std::snprintf(msg, sizeof msg, "%s", banner_n < 0 ? "Confirm or cancel the current edit first."
+                                                              : "Nothing to copy: no other session layouts found.");
+        float fs = 26 * u, tw = 0, th = 0, by = 90 * u;
+        ov::measure(p, fs, msg, &tw, &th);
+        if (tw <= 0)
+            tw = float(std::strlen(msg)) * fs * 0.5f;
+        float bx = (fb_w - tw) / 2 - 24 * u;
+        ov::rect(p, bx, by, tw + 48 * u, fs + 28 * u, 0x14161fe8u);
+        ov::rect(p, bx, by, 6 * u, fs + 28 * u, kHot);
+        ov::text(p, bx + 24 * u, by + 14 * u, fs, 0xffffffffu, msg);
+    }
 #ifdef DD_TEST_BUILD
-    ov::text(p, 24 * u, 24 * u, 18 * u, 0xffffffc0u, "Drag & Drop HUD hp3 (test build)");
+    ov::text(p, 24 * u, 24 * u, 18 * u, 0xffffffc0u, "Drag & Drop HUD hp4 (test build)");
 #endif
     if (!g_focus && in.x > 0 && in.y > 0) // the core draws its own cursor while we hold focus
         draw_cursor(p, in.x, in.y, u);

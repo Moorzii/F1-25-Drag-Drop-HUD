@@ -10,6 +10,9 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <iterator>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace dd {
@@ -300,6 +303,58 @@ inline bool onscreen_shift(const float box[4], float &sx, float &sy)
     if (std::fabs(sy) <= kOnscreenTol)
         sy = 0;
     return sx != 0 || sy != 0;
+}
+
+// ---- copying a layout to the other sessions ----
+// The game keeps one HUD layout per session type. A widget's key in a layout is djb2(layout name + widget name)
+// (Swofty core: hud/slots.rs element_key), e.g. "race" + "dial_f1" = 647083312.
+inline constexpr const char *kSessions[] = {"race", "qualifying", "practice", "time_trial", "elimination"};
+inline constexpr size_t kMaxNameLen = 64;
+
+inline uint32_t djb2(std::string_view s, uint32_t h = 5381)
+{
+    for (unsigned char c : s)
+        h = h * 33 + c;
+    return h;
+}
+
+inline uint32_t element_key(std::string_view layout, std::string_view name) { return djb2(name, djb2(layout)); }
+
+// Which session a layout is, from widgets every layout has. -1 when none matches.
+inline int layout_prefix(const std::vector<uint32_t> &keys)
+{
+    for (int i = 0; i < int(std::size(kSessions)); i++)
+        for (const char *n : {"dial_f1", "minimap"})
+            if (std::find(keys.begin(), keys.end(), element_key(kSessions[i], n)) != keys.end())
+                return i;
+    return -1;
+}
+
+// Pairs the same widget across two layouts without knowing its name. djb2(prefix + name) is
+// djb2(prefix) * 33^len(name) + f(name), so key - djb2(prefix) * 33^len is the same in both layouts for the same
+// widget. Tries every name length up to kMaxNameLen; a wrong match would need a 32-bit collision.
+inline std::vector<std::pair<uint32_t, uint32_t>> pair_layouts(const std::vector<uint32_t> &src, uint32_t src_prefix,
+                                                               const std::vector<uint32_t> &dst, uint32_t dst_prefix)
+{
+    std::vector<std::pair<uint32_t, uint32_t>> out;
+    std::vector<bool> done(src.size());
+    uint32_t p = 1;
+    for (size_t len = 1; len <= kMaxNameLen; len++) {
+        p *= 33;
+        std::unordered_map<uint32_t, uint32_t> inner;
+        for (uint32_t k : dst)
+            inner.emplace(k - dst_prefix * p, k);
+        for (size_t i = 0; i < src.size(); i++) {
+            if (done[i])
+                continue;
+            auto it = inner.find(src[i] - src_prefix * p);
+            if (it != inner.end()) {
+                out.push_back({src[i], it->second});
+                done[i] = true;
+            }
+        }
+    }
+    return out;
 }
 
 } // namespace dd
