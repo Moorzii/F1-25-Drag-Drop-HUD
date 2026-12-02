@@ -1,5 +1,7 @@
 # Drag & Drop HUD
 
+> **This addon is obsolete.** Swofty Launcher now has a built-in **HUD Editor** that does everything Drag & Drop HUD did and more: mouse dragging and resizing, a toolbox to add and remove widgets, layers, and tabs for every session. Please use that instead. Drag & Drop HUD is unlisted from the Addon Browser and won't get more updates; if you have it installed, turn it off or remove it in the launcher's Addons page so it doesn't clash with the built-in editor. Thanks to everyone who tried it!
+
 A Swofty Launcher addon for F1 25.
 
 **Set up your HUD with the mouse.** No more nudging widgets around one d-pad press at a time: grab them, drag them, done.
