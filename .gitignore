@@ -1,2 +1,4 @@
 .superpowers/
 native/*.dll
+release/stage/
+release/*.zip

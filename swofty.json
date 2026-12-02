@@ -2,16 +2,32 @@
   "schema_version": 1,
   "id": "moorzii.drag-drop-hud",
   "name": "Drag & Drop HUD",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "author": "Moorzii",
-  "description": "Use your mouse in the OSD customisation screen: drag widgets to move them, scroll to resize, right-click to hide or show, Ctrl+Z to undo. Changes go through the game's own Confirm and save prompt.",
+  "description": "Use your mouse in the game's HUD customisation: drag widgets to move them, scroll to resize, right-click to hide or show, Ctrl+Z to undo. Snaps to the screen edges and centre.",
   "license": "MIT",
+  "repository": "https://github.com/Moorzii/F1-25-Drag-Drop-HUD",
   "icon": "icon.png",
   "category": "utility",
-  "kind": ["native"],
-  "compat": { "game": "f1_25", "launcher": ">=1.10.93", "platforms": ["steam"] },
-  "requires": [{ "id": "swofty.core", "version": ">=0.2.13" }],
-  "experimental_features": ["overlay"],
+  "kind": [
+    "native"
+  ],
+  "compat": {
+    "game": "f1_25",
+    "launcher": ">=1.10.93",
+    "platforms": [
+      "steam"
+    ]
+  },
+  "requires": [
+    {
+      "id": "swofty.core",
+      "version": ">=0.2.13"
+    }
+  ],
+  "experimental_features": [
+    "overlay"
+  ],
   "options": [
     {
       "id": "snap",
@@ -22,5 +38,12 @@
       "binds": "native"
     }
   ],
-  "operations": { "native": [{ "dll": "native/drag_drop_hud.dll", "early": false }] }
+  "operations": {
+    "native": [
+      {
+        "dll": "native/drag_drop_hud.dll",
+        "early": false
+      }
+    ]
+  }
 }

@@ -1,0 +1,2 @@
+- First release: drag widgets to move them (snapping to the screen edges and centre, Shift to place freely), scroll to resize from the centre, right-click to hide or show, Ctrl+Z to undo.
+- Confirm, Cancel and saving go through the game's own HUD editor and save prompt.
