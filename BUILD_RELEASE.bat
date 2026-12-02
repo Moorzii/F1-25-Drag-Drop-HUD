@@ -2,7 +2,7 @@
 rem Builds Drag & Drop HUD from native\src\drag_drop_hud.cpp (the release source), installs it into Swofty and makes the release zip.
 setlocal
 set "ZIG=%LOCALAPPDATA%\Microsoft\WinGet\Packages\zig.zig_Microsoft.Winget.Source_8wekyb3d8bbwe\zig-x86_64-windows-0.17.1\zig.exe"
-set "ROOT=C:\F1ModDev\HudDrag"
+set "ROOT=C:\F1ModDev\DragDropHUD"
 set "DEST=%LOCALAPPDATA%\Swofty\addons\moorzii.drag-drop-hud"
 set "VER=1.0.0"
 set "STAGE=%ROOT%\release\stage"

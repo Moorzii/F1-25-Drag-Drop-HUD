@@ -4,7 +4,7 @@ rem Before the first run: turn "HUD Drag (probe)" OFF in the launcher's Addons p
 rem After the first run: turn "Drag & Drop HUD" ON in the launcher's Addons page.
 setlocal
 set "ZIG=%LOCALAPPDATA%\Microsoft\WinGet\Packages\zig.zig_Microsoft.Winget.Source_8wekyb3d8bbwe\zig-x86_64-windows-0.17.1\zig.exe"
-set "ROOT=C:\F1ModDev\HudDrag"
+set "ROOT=C:\F1ModDev\DragDropHUD"
 set "DEST=%LOCALAPPDATA%\Swofty\addons\moorzii.drag-drop-hud"
 if not exist "%ZIG%" ( echo Could not find zig.exe at %ZIG% & pause & exit /b 1 )
 cd /d "%ROOT%\native"
