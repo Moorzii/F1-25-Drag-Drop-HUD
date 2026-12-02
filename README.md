@@ -1,17 +1,30 @@
 # Drag & Drop HUD
 
-A Swofty Launcher addon for F1 25. Use your mouse in the game's HUD customisation screen (OSD Customization in the pause menu or settings): grab a widget and drag it where you want it, scroll to resize it, right-click to hide it. No more nudging things around one d-pad press at a time.
+A Swofty Launcher addon for F1 25.
 
-- **Drag** a widget to move it. It snaps to the screen edges and centre, with a yellow guide line; hold **Shift** to place it freely.
-- **Scroll** over a widget to resize it. It grows and shrinks from its centre.
-- **Right-click** a widget to hide or show it. Hidden widgets get a grey dashed outline.
-- **Ctrl+Z** undoes your last mouse change.
-- **Enter** confirms and **Esc** cancels, as with the d-pad: everything goes through the game's own Confirm, Cancel and "save changes?" prompt, and is saved in the game's own HUD file. Rest the mouse for a moment before pressing them.
-- Click the same spot again to reach a widget hidden under a bigger one.
+**Set up your HUD with the mouse.** No more nudging widgets around one d-pad press at a time: grab them, drag them, done.
 
-Works with addon widgets that live in the HUD customisation too, such as Teammate Tracker's card.
+| Do this | To |
+|---|---|
+| **Drag** a widget | Move it. It snaps to the screen edges and centre; hold **Shift** to place it freely |
+| **Scroll** over a widget | Resize it, from its centre |
+| **Right-click** a widget | Hide it or show it again |
+| **Ctrl+Z** | Undo your last change |
+| **Enter / Esc** | The game's own Confirm / Cancel |
 
-Offline only: it changes nothing outside the HUD customisation screen and touches no saves or settings beyond the HUD layout you confirm. Tested on the Steam copy of F1 25 (1.0.145). Needs Swofty Launcher 1.10.93 or newer.
+### Works with the game, not around it
+Everything goes through F1 25's own HUD customisation. Confirm, Cancel and the "save changes?" prompt work as normal, and your layout is saved where the game keeps it. The d-pad still works alongside the mouse.
+
+### Handy touches
+- The widget under your cursor gets a bold yellow outline, so you always know what you're grabbing.
+- A widget tucked under a bigger one? Click the same spot again to reach it.
+- Drop something off the edge of the screen and it slides back on, so the game never blocks your save.
+- Works with addon widgets in HUD customisation too, such as Teammate Tracker's card.
+
+### How to use
+Open **Settings → OSD Customization** (or OSD Customisation from the pause menu) and use your mouse. Rest the mouse for a moment before pressing Enter or Esc.
+
+Offline only: it changes nothing outside the HUD customisation screen. Tested on the Steam copy of F1 25 (1.0.145). Needs Swofty Launcher 1.10.93 or newer.
 
 ## Settings
 
