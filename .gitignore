@@ -2,3 +2,4 @@
 native/*.dll
 release/stage/
 release/*.zip
+native/include/
