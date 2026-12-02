@@ -437,6 +437,82 @@ TEST(write_refuses_insane_entry)
     CHECK(!d.write(f.data, 22, 7, 7, 1, true));
 }
 
+
+TEST(anchor_learned_from_settled_box_right_top)
+{
+    // From the log: scale 1.0 -> 0.95 moved min, max stayed (the game scales around the top-right corner).
+    float b0[4] = {4.72f, 1.27f, 8.66f, 3.05f};
+    float b1[4] = {4.91f, 1.36f, 8.66f, 3.05f};
+    dd::AnchorLearn L;
+    L.start(77, b0);
+    dd::Anchor a;
+    CHECK(!L.feed(77, b0, a)); // the game hasn't laid out the new size yet
+    CHECK(!L.feed(77, b0, a));
+    CHECK(!L.feed(77, b0, a));
+    CHECK(!L.feed(77, b1, a)); // new size seen once: may still be animating
+    CHECK(!L.feed(77, b1, a));
+    CHECK(L.feed(77, b1, a)); // unchanged for 3 frames: settled
+    NEAR(a.fx, 1);
+    NEAR(a.fy, 1);
+    CHECK(!L.active());
+}
+
+TEST(anchor_snaps_to_centre_and_ignores_other_widgets)
+{
+    float b0[4] = {-2, 0, 2, 1};
+    float b1[4] = {-1.9f, 0.02f, 1.9f, 0.97f}; // shrank around the middle in x, near the top in y
+    dd::AnchorLearn L;
+    L.start(5, b0);
+    dd::Anchor a;
+    CHECK(!L.feed(6, b1, a));
+    L.feed(5, b1, a);
+    L.feed(5, b1, a);
+    CHECK(L.feed(5, b1, a));
+    NEAR(a.fx, 0.5f);
+    NEAR(a.fy, 0.5f); // 0.02 / 0.05 = 0.4 -> nearest of 0, 0.5, 1
+}
+
+TEST(centre_compensation_keeps_centre)
+{
+    // Right/top anchored, base 3.94 x 1.78, shrink by 0.05: move left 0.0985 and down 0.0445.
+    float dx = 0, dy = 0;
+    dd::centre_comp({1, 1}, 3.94f, 1.78f, -0.05f, dx, dy);
+    NEAR(dx, -0.0985f);
+    NEAR(dy, -0.0445f);
+    dd::centre_comp({0.5f, 0}, 4, 2, 0.1f, dx, dy); // centre anchored x: nothing; bottom anchored y grows up
+    NEAR(dx, 0);
+    NEAR(dy, -0.1f);
+}
+
+TEST(cancel_set_adds_each_widget_once)
+{
+    dd::CancelSet cs;
+    CHECK(cs.wants(10));
+    cs.add({10, 1, 2, 1, 1});
+    CHECK(!cs.wants(10));
+    CHECK(cs.wants(11));
+    cs.add({11, 3, 4, 1, 1});
+    cs.add({10, 9, 9, 1, 1}); // already saved: first values kept
+    CHECK(cs.items.size() == 2);
+    NEAR(cs.items[0].x, 1);
+    cs.clear();
+    CHECK(cs.wants(10));
+}
+
+TEST(focus_during_edit_follows_mouse_motion_so_wheel_works_after_a_drag)
+{
+    // No edit: hover takes focus (unless just after a drag), dragging always does.
+    CHECK(dd::want_focus(true, false, false, false, 9999, 9999));
+    CHECK(!dd::want_focus(true, false, false, true, 0, 9999));
+    CHECK(dd::want_focus(false, true, true, false, 9999, 9999));
+    CHECK(!dd::want_focus(false, false, true, false, 0, 0));
+    // Edit open, cursor on a widget: focus while the mouse is moving or the wheel is turning, so the wheel arrives
+    // right after a drag; let go once the mouse rests so Enter/Esc reach the game.
+    CHECK(dd::want_focus(true, false, true, true, 100, 9999));
+    CHECK(dd::want_focus(true, false, true, false, 9999, 300));
+    CHECK(!dd::want_focus(true, false, true, false, 700, 9999));
+}
+
 } // namespace
 
 int main()

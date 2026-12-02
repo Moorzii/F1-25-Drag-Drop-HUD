@@ -66,17 +66,17 @@ struct Picker {
             stack.push_back(h.second);
         if (stack.empty())
             return 0;
-        bool near = have_last && std::fabs(mx - lx) <= kCycleRadiusPx && std::fabs(my - ly) <= kCycleRadiusPx &&
+        bool same_spot = have_last && std::fabs(mx - lx) <= kCycleRadiusPx && std::fabs(my - ly) <= kCycleRadiusPx &&
                     stack == last_stack;
         if (click) {
-            idx = near ? (idx + 1) % stack.size() : 0;
+            idx = same_spot ? (idx + 1) % stack.size() : 0;
             have_last = true;
             lx = mx;
             ly = my;
             last_stack = stack;
             return stack[idx];
         }
-        return near && idx < stack.size() ? stack[idx] : stack[0];
+        return same_spot && idx < stack.size() ? stack[idx] : stack[0];
     }
 };
 
@@ -178,5 +178,101 @@ struct Drag {
             *this = Drag{};
     }
 };
+
+
+// Resize from the centre. The game scales each widget around its own anchor (a corner, an edge or the middle), so a
+// scale change also moves the widget's centre. Anchor fx/fy say how much of a size change lands on the min side
+// (1 = the max edge stays put, 0 = the min edge stays put, 0.5 = the middle stays put).
+struct Anchor {
+    float fx = 0.5f, fy = 0.5f;
+};
+
+// The position change that cancels the centre shift of a scale change ds, for a widget whose size at scale 1 is w0 x h0.
+inline void centre_comp(Anchor a, float w0, float h0, float ds, float &dx, float &dy)
+{
+    dx = -(0.5f - a.fx) * ds * w0;
+    dy = -(0.5f - a.fy) * ds * h0;
+}
+
+inline float snap_anchor(float f) { return f < 0.25f ? 0.0f : f > 0.75f ? 1.0f : 0.5f; }
+
+// Learns a widget's anchor from its first scale change: waits until the game has laid out the new size and the box
+// has stayed the same for 3 frames (the editor animates), then compares it with the box from before the change.
+struct AnchorLearn {
+    uint32_t key = 0;
+    float b0[4] = {};
+    float last[4] = {};
+    int same = 0;
+
+    bool active() const { return key != 0; }
+    void start(uint32_t k, const float box[4])
+    {
+        if (key == k)
+            return;
+        key = k;
+        std::copy(box, box + 4, b0);
+        std::copy(box, box + 4, last);
+        same = 0;
+    }
+    void stop() { key = 0; }
+    bool feed(uint32_t k, const float box[4], Anchor &out)
+    {
+        if (!key || k != key)
+            return false;
+        bool unchanged = true;
+        for (int i = 0; i < 4; i++)
+            unchanged = unchanged && std::fabs(box[i] - last[i]) < 1e-4f;
+        if (!unchanged) {
+            std::copy(box, box + 4, last);
+            same = 0;
+            return false;
+        }
+        float dw = (box[2] - box[0]) - (b0[2] - b0[0]), dh = (box[3] - box[1]) - (b0[3] - b0[1]);
+        if (++same < 2 || std::fabs(dw) < 1e-3f || std::fabs(dh) < 1e-3f)
+            return false;
+        out.fx = snap_anchor(-(box[0] - b0[0]) / dw);
+        out.fy = snap_anchor(-(box[1] - b0[1]) / dh);
+        key = 0;
+        return true;
+    }
+};
+
+// The values to put back on Esc: every widget touched since the edit started, saved the first time it's touched.
+struct CancelItem {
+    uint32_t key;
+    float x, y, scale;
+    uint8_t on;
+};
+struct CancelSet {
+    std::vector<CancelItem> items;
+    bool wants(uint32_t key) const
+    {
+        for (const CancelItem &i : items)
+            if (i.key == key)
+                return false;
+        return true;
+    }
+    void add(const CancelItem &i)
+    {
+        if (wants(i.key))
+            items.push_back(i);
+    }
+    void clear() { items.clear(); }
+};
+
+// Whether to hold input focus this frame. Focus is the only way to get the wheel, but it also keeps Enter/Esc from
+// the game. With an edit open we hold it only while the mouse is moving or the wheel is turning over a widget, and
+// give it back once the mouse rests (moved_ms since the last mouse move, wheel_ms since the last wheel notch).
+inline constexpr int kFocusMoveMs = 500, kFocusWheelMs = 600;
+inline bool want_focus(bool hover, bool dragging, bool edit_open, bool holdoff, int moved_ms, int wheel_ms)
+{
+    if (dragging)
+        return true;
+    if (!hover)
+        return false;
+    if (edit_open)
+        return moved_ms < kFocusMoveMs || wheel_ms < kFocusWheelMs;
+    return !holdoff;
+}
 
 } // namespace dd
